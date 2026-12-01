@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/ArchitectureGuardrails/ArchitectureGuardrails.csproj" />
+    <Project Path="src/SampleApp/SampleApp.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/ArchitectureGuardrails.Tests/ArchitectureGuardrails.Tests.csproj" />
+  </Folder>
+</Solution>

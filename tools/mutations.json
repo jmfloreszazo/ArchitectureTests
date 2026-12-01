@@ -1,0 +1,76 @@
+{
+  "testClass": "ArchitectureGuardrails.Tests.ArchitectureExamples",
+  "mutations": [
+    {
+      "name": "domain-class-loses-entity-suffix",
+      "expectedTest": "DomainClassesHaveEntityNames",
+      "replacements": [
+        {
+          "file": "src/SampleApp/Domain/OrderEntity.cs",
+          "before": "    public string Description { get; } = description;\n}",
+          "after": "    public string Description { get; } = description;\n}\n\npublic sealed class OrderLine(Guid id) : Entity(id);"
+        }
+      ]
+    },
+    {
+      "name": "repository-outside-infrastructure",
+      "expectedTest": "RepositoriesResideInInfrastructure",
+      "replacements": [
+        {
+          "file": "src/SampleApp/Application/OrderService.cs",
+          "before": "    public OrderEntity? Find(Guid id) => repository.Find(id);\n}",
+          "after": "    public OrderEntity? Find(Guid id) => repository.Find(id);\n}\n\npublic sealed class CachedOrderRepository : IOrderRepository\n{\n    public OrderEntity? Find(Guid id) => null;\n}"
+        }
+      ]
+    },
+    {
+      "name": "entity-loses-base-class",
+      "expectedTest": "ConcreteEntitiesInheritEntity",
+      "replacements": [
+        {
+          "file": "src/SampleApp/Domain/OrderEntity.cs",
+          "before": "public sealed class OrderEntity(Guid id, string description) : Entity(id)\n{",
+          "after": "public sealed class OrderEntity(Guid id, string description)\n{\n    public Guid Id { get; } = id;"
+        }
+      ]
+    },
+    {
+      "name": "repository-loses-contract",
+      "expectedTest": "ConcreteRepositoriesImplementTheApplicationContract",
+      "replacements": [
+        {
+          "file": "src/SampleApp/Infrastructure/InMemoryOrderRepository.cs",
+          "before": "public sealed class InMemoryOrderRepository : IOrderRepository",
+          "after": "public sealed class InMemoryOrderRepository"
+        }
+      ]
+    },
+    {
+      "name": "application-references-test-framework",
+      "expectedTest": "SampleAssemblyDoesNotReferenceTestFrameworks",
+      "replacements": [
+        {
+          "file": "src/SampleApp/SampleApp.csproj",
+          "before": "  </PropertyGroup>\n</Project>",
+          "after": "  </PropertyGroup>\n  <ItemGroup>\n    <PackageReference Include=\"xunit.v3.assert\" Version=\"4.0.3\" />\n  </ItemGroup>\n</Project>"
+        },
+        {
+          "file": "src/SampleApp/Application/OrderService.cs",
+          "before": "public sealed class OrderService(IOrderRepository repository)\n{",
+          "after": "public sealed class OrderService(IOrderRepository repository)\n{\n    public static void Verify(bool condition) => Xunit.Assert.True(condition);"
+        }
+      ]
+    },
+    {
+      "name": "domain-signature-references-infrastructure",
+      "expectedTest": "DomainSignaturesDoNotDependOnOuterLayers",
+      "replacements": [
+        {
+          "file": "src/SampleApp/Domain/OrderEntity.cs",
+          "before": "    public string Description { get; } = description;",
+          "after": "    public string Description { get; } = description;\n    public SampleApp.Infrastructure.InMemoryOrderRepository Storage { get; } = new();"
+        }
+      ]
+    }
+  ]
+}

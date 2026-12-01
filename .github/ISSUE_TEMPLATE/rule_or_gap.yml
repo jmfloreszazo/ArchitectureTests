@@ -1,0 +1,29 @@
+name: Rule example or analysis gap
+description: Propose an example rule, or describe a dependency the helpers cannot see.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The library stays small: no fluent rule engine, no IL or method-body analysis. Rules live in consumer tests.
+        Use synthetic code only.
+  - type: textarea
+    id: decision
+    attributes:
+      label: Architectural decision
+      description: The boundary or convention you want to protect, in one or two sentences.
+    validations:
+      required: true
+  - type: textarea
+    id: violation
+    attributes:
+      label: Synthetic violation
+      description: Code that should fail the rule, and a valid case that should pass.
+      render: csharp
+    validations:
+      required: true
+  - type: textarea
+    id: limits
+    attributes:
+      label: What the rule cannot detect
+      description: Known blind spots, for example method bodies or reflection.

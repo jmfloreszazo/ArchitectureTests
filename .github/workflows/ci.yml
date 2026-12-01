@@ -1,0 +1,99 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Superseded pull-request runs are cancelled; main runs always finish.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  release-scripts:
+    name: release-scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test release calculation and PR title rules
+        shell: pwsh
+        run: ./tools/Test-ReleaseVersion.ps1
+
+  validate:
+    name: ${{ matrix.os }} / .NET ${{ matrix.dotnet }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        dotnet: ['10.0.x', '11.0.x']
+        include:
+          - dotnet: '10.0.x'
+            framework: net10.0
+          - dotnet: '11.0.x'
+            framework: net11.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: ${{ matrix.dotnet }}
+      - name: Select the exact matrix SDK
+        shell: pwsh
+        env:
+          SDK_MAJOR: ${{ matrix.dotnet }}
+        run: |
+          $major = $env:SDK_MAJOR.Split('.')[0]
+          $sdk = dotnet --list-sdks | ForEach-Object { ($_ -split ' ')[0] } | Where-Object { $_ -like "$major.*" } | Select-Object -Last 1
+          if (-not $sdk) { throw "SDK $major missing." }
+          $config = Get-Content global.json -Raw | ConvertFrom-Json
+          $config.sdk.version = $sdk
+          $config.sdk.rollForward = 'disable'
+          $config | ConvertTo-Json -Depth 10 | Set-Content global.json
+          dotnet --version
+          if ($LASTEXITCODE) { throw 'SDK selection failed.' }
+      - name: Validate build, tests, formatting and package
+        shell: pwsh
+        run: ./tools/Verify.ps1 -Framework '${{ matrix.framework }}'
+      - name: Detect controlled architectural mutations
+        shell: pwsh
+        run: ./tools/Test-Mutations.ps1 -Framework '${{ matrix.framework }}'
+      - name: Keep test, inventory and mutation results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: results-${{ matrix.os }}-${{ matrix.framework }}
+          path: |
+            artifacts/test-results/
+            artifacts/mutations/
+            tests/ArchitectureGuardrails.Tests/bin/Release/${{ matrix.framework }}/architecture-inventory.txt
+          if-no-files-found: warn
+          retention-days: 14
+
+  quality-gate:
+    name: quality-gate
+    if: always()
+    needs: [release-scripts, validate]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every check to succeed
+        shell: pwsh
+        env:
+          RELEASE_SCRIPTS_RESULT: ${{ needs.release-scripts.result }}
+          VALIDATION_RESULT: ${{ needs.validate.result }}
+        run: |
+          if ($env:RELEASE_SCRIPTS_RESULT -ne 'success' -or $env:VALIDATION_RESULT -ne 'success') {
+            throw 'Release-script fixtures and every matrix validation must succeed.'
+          }

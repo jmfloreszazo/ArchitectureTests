@@ -1,0 +1,327 @@
+name: Publish to NuGet
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Rehearsal: calculate, build and validate the candidate and check nuget.org, but never push, tag or release'
+        default: false
+        type: boolean
+      artifact_run_id:
+        description: 'Recovery only: original publish run ID (reuses its exact artifact and commit)'
+        required: false
+        type: string
+      confirm_symbols:
+        description: 'Recovery only: I verified the original symbol package was accepted by NuGet'
+        default: false
+        type: boolean
+      retry_symbols:
+        description: 'Recovery only: explicitly retry symbols after inspecting NuGet symbol status'
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  actions: read
+
+# Serialize the entire transaction, including version calculation; never cancel publication.
+concurrency:
+  group: nuget-release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    # A dry run is allowed before RELEASE_ENABLED is set, so the pipeline can be rehearsed first.
+    if: >-
+      github.repository == 'jmfloreszazo/ArchitectureTests' &&
+      github.ref == 'refs/heads/main' &&
+      (vars.RELEASE_ENABLED == 'true' || (github.event_name == 'workflow_dispatch' && inputs.dry_run)) &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      release: ${{ steps.plan.outputs.release }}
+      commit: ${{ steps.plan.outputs.commit }}
+      artifact_run: ${{ steps.plan.outputs.artifact_run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+      - name: Select .NET 10 for the canonical build
+        shell: pwsh
+        run: |
+          $sdk = dotnet --list-sdks | ForEach-Object { ($_ -split ' ')[0] } | Where-Object { $_ -like '10.*' } | Select-Object -Last 1
+          if (-not $sdk) { throw 'SDK 10 missing.' }
+          $config = Get-Content global.json -Raw | ConvertFrom-Json
+          $config.sdk.version = $sdk
+          $config.sdk.rollForward = 'disable'
+          $config | ConvertTo-Json -Depth 10 | Set-Content global.json
+      - name: Test release calculation before using it
+        shell: pwsh
+        run: ./tools/Test-ReleaseVersion.ps1
+      - name: Calculate version and reuse any existing candidate
+        id: plan
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECOVERY_RUN: ${{ inputs.artifact_run_id }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $sourceRun = $env:GITHUB_RUN_ID
+          $commit = $env:GITHUB_SHA
+          if ($env:RECOVERY_RUN) {
+            if ($env:RECOVERY_RUN -notmatch '^[0-9]+$') { throw 'Invalid recovery run ID.' }
+            $sourceRun = $env:RECOVERY_RUN
+            $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$sourceRun" | ConvertFrom-Json
+            if ($LASTEXITCODE) { throw 'Cannot read recovery run.' }
+            if ($run.path -ne '.github/workflows/publish.yml' -or $run.head_branch -ne 'main' -or
+                $run.head_repository.full_name -ne $env:GITHUB_REPOSITORY -or
+                $run.event -notin @('push', 'workflow_dispatch')) { throw 'Not a trusted main publication run.' }
+            $commit = $run.head_sha
+          }
+          git merge-base --is-ancestor $commit origin/main
+          if ($LASTEXITCODE) { throw 'Release commit is not on main.' }
+          $plan = ./tools/Get-ReleaseVersion.ps1 -Commit $commit
+          "release=$($plan.ShouldRelease.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          "version=$($plan.Version)" >> $env:GITHUB_OUTPUT
+          "commit=$commit" >> $env:GITHUB_OUTPUT
+          if (-not $plan.ShouldRelease) { exit 0 }
+          $artifacts = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$sourceRun/artifacts" --paginate --jq '.artifacts[] | select(.name == "release-packages" and .expired == false) | .id'
+          if ($LASTEXITCODE) { throw 'Cannot inspect existing artifacts.' }
+          if ($artifacts) {
+            gh run download $sourceRun --name release-packages --dir artifacts/packages --repo $env:GITHUB_REPOSITORY
+            if ($LASTEXITCODE) { throw 'Cannot reuse candidate.' }
+            $manifest = Get-Content artifacts/packages/release.json -Raw | ConvertFrom-Json
+            if ($manifest.commit -ne $commit -or $manifest.version -ne $plan.Version) { throw 'Candidate identity mismatch.' }
+            "artifact_run=$sourceRun" >> $env:GITHUB_OUTPUT
+          } else {
+            if ($env:RECOVERY_RUN -or $env:GITHUB_RUN_ATTEMPT -ne '1' -or $plan.AlreadyTagged) {
+              throw 'Original candidate is unavailable. Do not rebuild an already attempted release; see recovery instructions.'
+            }
+            "artifact_run=$env:GITHUB_RUN_ID" >> $env:GITHUB_OUTPUT
+            'build=true' >> $env:GITHUB_OUTPUT
+          }
+      - name: Build canonical candidate without modifying source versions
+        if: steps.plan.outputs.build == 'true'
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ steps.plan.outputs.version }}
+          RELEASE_COMMIT: ${{ steps.plan.outputs.commit }}
+        run: |
+          ./tools/Verify.ps1 -Framework net10.0 -Version $env:RELEASE_VERSION
+          @{ commit = $env:RELEASE_COMMIT; version = $env:RELEASE_VERSION } |
+            ConvertTo-Json | Set-Content artifacts/packages/release.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.plan.outputs.build == 'true'
+        with:
+          name: release-packages
+          path: artifacts/packages/*
+          if-no-files-found: error
+          retention-days: 90
+
+  validate:
+    needs: prepare
+    if: needs.prepare.outputs.release == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        dotnet: ['10.0.x', '11.0.x']
+        include:
+          - dotnet: '10.0.x'
+            framework: net10.0
+          - dotnet: '11.0.x'
+            framework: net11.0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: ${{ matrix.dotnet }}
+      - name: Select the exact matrix SDK
+        shell: pwsh
+        env:
+          SDK_MAJOR: ${{ matrix.dotnet }}
+        run: |
+          $major = $env:SDK_MAJOR.Split('.')[0]
+          $sdk = dotnet --list-sdks | ForEach-Object { ($_ -split ' ')[0] } | Where-Object { $_ -like "$major.*" } | Select-Object -Last 1
+          if (-not $sdk) { throw "SDK $major missing." }
+          $config = Get-Content global.json -Raw | ConvertFrom-Json
+          $config.sdk.version = $sdk
+          $config.sdk.rollForward = 'disable'
+          $config | ConvertTo-Json -Depth 10 | Set-Content global.json
+          dotnet --version
+          if ($LASTEXITCODE) { throw 'SDK selection failed.' }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-packages
+          path: artifacts/packages
+          run-id: ${{ needs.prepare.outputs.artifact_run }}
+          github-token: ${{ github.token }}
+      - name: Validate the actual candidate package on this runtime and OS
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          FRAMEWORK: ${{ matrix.framework }}
+        run: |
+          $package = "artifacts/packages/ArchitectureGuardrails.$env:RELEASE_VERSION.nupkg"
+          $symbols = "artifacts/packages/ArchitectureGuardrails.$env:RELEASE_VERSION.snupkg"
+          $before = @((Get-FileHash $package).Hash, (Get-FileHash $symbols).Hash)
+          ./tools/Verify.ps1 -Framework $env:FRAMEWORK -Version $env:RELEASE_VERSION -PackageDirectory artifacts/packages -UseExistingPackage
+          $after = @((Get-FileHash $package).Hash, (Get-FileHash $symbols).Hash)
+          if (Compare-Object $before $after) { throw 'Validation modified the canonical release artifact.' }
+      - name: Detect controlled architectural mutations
+        shell: pwsh
+        run: ./tools/Test-Mutations.ps1 -Framework '${{ matrix.framework }}'
+
+  dry-run:
+    needs: [prepare, validate]
+    # Runs even when no release is due, so a rehearsal always reports what it found.
+    if: >-
+      always() && github.event_name == 'workflow_dispatch' && inputs.dry_run &&
+      needs.prepare.result == 'success' &&
+      (needs.validate.result == 'success' || needs.validate.result == 'skipped')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.prepare.outputs.release == 'true'
+        with:
+          name: release-packages
+          path: artifacts/packages
+          run-id: ${{ needs.prepare.outputs.artifact_run }}
+          github-token: ${{ github.token }}
+      - name: Report what a real run would do
+        shell: pwsh
+        env:
+          RELEASE: ${{ needs.prepare.outputs.release }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_COMMIT: ${{ needs.prepare.outputs.commit }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $lines = @('### Publish dry run', '')
+          if ($env:RELEASE -ne 'true') {
+            $lines += "No release-bearing commit since the last stable tag at ``$env:RELEASE_COMMIT``. Nothing would be published."
+          } else {
+            $exists = ./tools/Get-PublishedPackageState.ps1 -Version $env:RELEASE_VERSION -Commit $env:RELEASE_COMMIT
+            $action = if ($exists) { 'already on nuget.org with an identical payload; a real run would need a recovery decision' } else { 'would be pushed to nuget.org, then tagged and released' }
+            $lines += "- Version: ``$env:RELEASE_VERSION``"
+            $lines += "- Commit: ``$env:RELEASE_COMMIT``"
+            $lines += "- Package: $action"
+            $lines += "- Tag: ``v$env:RELEASE_VERSION``"
+            $lines += "- Files: $((Get-ChildItem artifacts/packages -File).Name -join ', ')"
+          }
+          $lines | ForEach-Object { Write-Host $_ }
+          $lines | Add-Content $env:GITHUB_STEP_SUMMARY
+
+  publish:
+    needs: [prepare, validate]
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: nuget
+    permissions:
+      contents: write
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-packages
+          path: artifacts/packages
+          run-id: ${{ needs.prepare.outputs.artifact_run }}
+          github-token: ${{ github.token }}
+      - name: Check existing publication content before any write
+        id: existing
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_COMMIT: ${{ needs.prepare.outputs.commit }}
+        run: |
+          $exists = ./tools/Get-PublishedPackageState.ps1 -Version $env:RELEASE_VERSION -Commit $env:RELEASE_COMMIT
+          "exists=$($exists.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+      - name: Exchange GitHub OIDC for a short-lived NuGet key
+        if: steps.existing.outputs.exists != 'true' || inputs.retry_symbols
+        id: login
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        with:
+          user: ${{ vars.NUGET_USER }}
+      - name: Publish the validated package and symbols
+        shell: pwsh
+        env:
+          NUGET_API_KEY: ${{ steps.login.outputs.NUGET_API_KEY }}
+          EXISTS: ${{ steps.existing.outputs.exists }}
+          RETRY_SYMBOLS: ${{ inputs.retry_symbols }}
+          CONFIRM_SYMBOLS: ${{ inputs.confirm_symbols }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:EXISTS -ne 'true') {
+            $package = "artifacts/packages/ArchitectureGuardrails.$env:RELEASE_VERSION.nupkg"
+            dotnet nuget push $package --api-key $env:NUGET_API_KEY --source https://api.nuget.org/v3/index.json
+            if ($LASTEXITCODE) { throw 'Package or symbol publication failed; follow partial publication recovery. Never use --skip-duplicate.' }
+          } elseif ($env:RETRY_SYMBOLS -eq 'true') {
+            $symbols = "artifacts/packages/ArchitectureGuardrails.$env:RELEASE_VERSION.snupkg"
+            dotnet nuget push $symbols --api-key $env:NUGET_API_KEY --source https://api.nuget.org/v3/index.json
+            if ($LASTEXITCODE) { throw 'Symbol retry failed. Inspect NuGet symbol status before retrying.' }
+          } elseif ($env:CONFIRM_SYMBOLS -ne 'true') {
+            throw 'Package already exists and matches. Inspect NuGet symbol status, then recover with confirm_symbols or retry_symbols; never silently skip partial publication.'
+          }
+      - name: Tag and create release only after successful package publication
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_VERSION: ${{ needs.prepare.outputs.version }}
+          RELEASE_COMMIT: ${{ needs.prepare.outputs.commit }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = "v$env:RELEASE_VERSION"
+          git fetch --tags origin
+          if ($LASTEXITCODE) { throw 'Cannot refresh tags.' }
+          $existing = git tag --list $tag
+          if ($existing) {
+            $target = git rev-parse "$tag^{commit}"
+            if ($LASTEXITCODE -or $target -ne $env:RELEASE_COMMIT) { throw 'Release tag points to a different commit.' }
+          } else {
+            gh api "repos/$env:GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$tag" -f "sha=$env:RELEASE_COMMIT"
+            if ($LASTEXITCODE) { throw 'Package published but tag creation failed. Recover this exact candidate.' }
+          }
+          $releases = gh api "repos/$env:GITHUB_REPOSITORY/releases" --paginate --jq ".[] | select(.tag_name == `"$tag`") | .id"
+          if ($LASTEXITCODE) { throw 'Cannot inspect releases.' }
+          if (-not $releases) {
+            gh release create $tag --verify-tag --title "ArchitectureGuardrails $env:RELEASE_VERSION" --generate-notes --repo $env:GITHUB_REPOSITORY
+            if ($LASTEXITCODE) { throw 'Package and tag exist but release creation failed. Rerun this candidate.' }
+          }
+          # The immutable Actions candidate is the recovery source; never overwrite release assets.
+          $assets = gh release view $tag --repo $env:GITHUB_REPOSITORY --json assets --jq '.assets[].name'
+          if ($LASTEXITCODE) { throw 'Cannot inspect release assets.' }
+          foreach ($file in Get-ChildItem artifacts/packages -File) {
+            if ($file.Name -notin $assets) {
+              gh release upload $tag $file.FullName --repo $env:GITHUB_REPOSITORY
+              if ($LASTEXITCODE) { throw 'Release asset upload failed; rerun to finish missing assets.' }
+            }
+          }

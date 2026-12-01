@@ -1,0 +1,24 @@
+version: 2
+updates:
+  # Keeps SHA-pinned actions current; the version comment next to each SHA is updated too.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci
+    groups:
+      actions:
+        patterns: ['*']
+
+  # Test-only packages. After a bump, regenerate both lock files (see docs/dependency-policy.md).
+  - package-ecosystem: nuget
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      test-tooling:
+        patterns: ['*']

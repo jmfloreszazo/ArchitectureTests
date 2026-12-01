@@ -1,0 +1,42 @@
+name: Bug report
+description: A helper, the inventory or discovery behaves incorrectly.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Use synthetic code only. Do not paste customer code, personal data or credentials.
+  - type: input
+    id: version
+    attributes:
+      label: Package version
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: dropdown
+    id: framework
+    attributes:
+      label: Runtime
+      options: [.NET 10, .NET 11, Other]
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options: [ReflectionMetadata, ProjectDiscovery, ArchitectureInventory, InventorySettings, Packaging, Documentation]
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal synthetic reproduction
+      description: The smallest types, project layout and test that show the problem.
+      render: csharp
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected and actual behavior
+    validations:
+      required: true

@@ -1,0 +1,32 @@
+name: PR title
+
+# Separate from CI so editing a title or description does not rerun the full build matrix.
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-title-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-title:
+    name: pr-title
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # The rule comes from the base commit, so a pull request cannot relax the check that judges it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+          sparse-checkout: tools/Test-PullRequestTitle.ps1
+          sparse-checkout-cone-mode: false
+      - name: Enforce Conventional Commit PR title
+        shell: pwsh
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: ./tools/Test-PullRequestTitle.ps1 -Title $env:PR_TITLE
