@@ -2,9 +2,11 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $fixture = Join-Path (Split-Path $PSScriptRoot -Parent) "artifacts/release-tests-$([Guid]::NewGuid().ToString('N'))"
 New-Item -ItemType Directory -Path $fixture -Force | Out-Null
+# PATH can list the same executable twice (for example /usr/bin and /bin on Ubuntu); use the first match.
+$git = (Get-Command git -CommandType Application -TotalCount 1).Source
 function Invoke-FixtureGit {
     param([Parameter(ValueFromRemainingArguments)][string[]] $Arguments)
-    & (Get-Command git -CommandType Application).Source -C $fixture @Arguments | Out-Null
+    & $git -C $fixture @Arguments | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "Fixture git failed: $($Arguments -join ' ')" }
 }
 function Commit([string] $Message) { Invoke-FixtureGit -c commit.gpgsign=false commit --allow-empty -qm $Message }
