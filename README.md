@@ -8,23 +8,19 @@
 
 This is the single source of truth for release status; other documents link here.
 
-- **Version:** the `<Version>` in [ArchitectureGuardrails.csproj](src/ArchitectureGuardrails/ArchitectureGuardrails.csproj) (currently a local `0.1.0-preview.1`). The first public release is planned as `0.1.0`.
-- **Published:** nothing yet. The package exists only as a local build; the GitHub repository (`jmfloreszazo/ArchitectureTests`), `main` protection and NuGet trusted publishing are pending setup ([release guide](docs/publishing.md)).
-- **Validated:** locally on Windows with .NET 10 and .NET 11 (`tools/Verify.ps1` and `tools/Test-Mutations.ps1` for both frameworks). The hosted Windows/Linux workflows have not run yet.
+- **Latest release:** [`ArchitectureGuardrails` 0.1.0 on NuGet](https://www.nuget.org/packages/ArchitectureGuardrails/) ([GitHub release](https://github.com/jmfloreszazo/ArchitectureTests/releases/tag/v0.1.0)). Releases are versioned automatically from Conventional Commit titles after merge and published through NuGet trusted publishing ([release guide](docs/publishing.md)). The `<Version>` in the library project is only a local fallback.
+- **Repository:** public, with protected `main`, squash merges and private vulnerability reporting.
+- **Validated:** CI on Windows and Linux with .NET 10 and .NET 11 (build, tests, formatting, dependency policy, NuGet consumer and controlled mutations), before every merge and again on the exact package before publication.
 
 ## Quick start
 
-Build a local package feed from this repository (this is not an external publication):
+Add the package to your test project:
 
 ```powershell
-dotnet pack .\src\ArchitectureGuardrails\ArchitectureGuardrails.csproj -c Release -o .\artifacts\packages
+dotnet add .\tests\MyApp.ArchitectureTests package ArchitectureGuardrails
 ```
 
-Add it to your test project, pointing `--source` at that directory:
-
-```powershell
-dotnet add .\tests\MyApp.ArchitectureTests package ArchitectureGuardrails --prerelease --source C:\path\to\ArchitectureTests\artifacts\packages
-```
+To try unreleased changes, pack a local feed with `dotnet pack .\src\ArchitectureGuardrails\ArchitectureGuardrails.csproj -c Release -o .\artifacts\packages` and add `--prerelease --source <path to artifacts\packages>`.
 
 The package does not bring a test framework with it; use the one your test project already has. A first rule with xUnit v3:
 
