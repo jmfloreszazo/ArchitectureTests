@@ -1,5 +1,17 @@
 # ArchitectureGuardrails
 
+[![CI](https://github.com/jmfloreszazo/ArchitectureTests/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/jmfloreszazo/ArchitectureTests/actions/workflows/ci.yml)
+[![NuGet](https://img.shields.io/nuget/v/ArchitectureGuardrails?logo=nuget&label=NuGet)](https://www.nuget.org/packages/ArchitectureGuardrails/)
+[![NuGet downloads](https://img.shields.io/nuget/dt/ArchitectureGuardrails?logo=nuget&label=downloads)](https://www.nuget.org/packages/ArchitectureGuardrails/)
+[![.NET](https://img.shields.io/badge/.NET-10%20%7C%2011-512BD4?logo=dotnet)](https://dotnet.microsoft.com/download)
+[![License](https://img.shields.io/github/license/jmfloreszazo/ArchitectureTests)](LICENSE)
+<br>
+[![GitHub Repo stars](https://img.shields.io/github/stars/jmfloreszazo/ArchitectureTests?style=flat&logo=github)](https://github.com/jmfloreszazo/ArchitectureTests/stargazers)
+[![GitHub contributors](https://img.shields.io/github/contributors/jmfloreszazo/ArchitectureTests)](https://github.com/jmfloreszazo/ArchitectureTests/graphs/contributors)
+[![GitHub last commit](https://img.shields.io/github/last-commit/jmfloreszazo/ArchitectureTests)](https://github.com/jmfloreszazo/ArchitectureTests/commits/main)
+[![GitHub commit activity](https://img.shields.io/github/commit-activity/m/jmfloreszazo/ArchitectureTests)](https://github.com/jmfloreszazo/ArchitectureTests/graphs/commit-activity)
+[![Open issues](https://img.shields.io/github/issues/jmfloreszazo/ArchitectureTests)](https://github.com/jmfloreszazo/ArchitectureTests/issues)
+
 **Simple architecture guardrails for agentic AI-assisted .NET development.**
 
 `ArchitectureGuardrails` is a small MIT NuGet library with BCL-only reflection helpers, MSBuild project discovery and an architecture-test inventory. Architectural rules stay explicit tests in your own test project; the library only supplies the primitives. It targets **net10.0**, is consumable from .NET 10 and .NET 11, and has **zero runtime package dependencies**. It is not a fluent rule engine, a test framework or an IL scanner.
