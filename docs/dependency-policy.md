@@ -14,7 +14,7 @@ xUnit is **Apache-2.0**, not MIT. It is an explicitly permitted, test-only excep
 
 Three independent layers, none of which is cryptographic publisher verification or a complete license audit:
 
-1. **Source mapping** — [nuget.config](../nuget.config) clears machine-level feeds, uses only nuget.org and maps only the `Microsoft.*`, `System.*`, `runtime.native.System.*` and `xunit*` families. Restore fails for any other package ID.
+1. **Source mapping** — [nuget.config](../nuget.config) clears machine-level feeds, uses only nuget.org and maps only the `Microsoft.*`, `System.*`, `runtime.native.System.*` and `xunit*` families, plus `ArchitectureGuardrails` itself, which is downloaded only as the package-validation baseline. Restore fails for any other package ID.
 2. **Lock files** — the test project commits one lock file per validation framework (`packages.net10.0.lock.json`, `packages.net11.0.lock.json`), including content hashes. In CI, `Verify.ps1` restores in locked mode: a package whose content differs from the recorded hash fails restore (NU1403), and a package reference changed without regenerating the lock file fails restore (NU1004).
 3. **Graph and package checks** — `Verify.ps1` checks the restored graph against the same name families, verifies that the library and sample have no package references, and rejects any `<dependency>` in the packed nuspec. `LibraryDependsOnlyOnSharedFrameworkAssemblies` checks that the library references only .NET shared-framework assemblies.
 
